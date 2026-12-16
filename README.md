@@ -87,22 +87,55 @@ This ZIP intentionally does not contain `data.json`, so it will not overwrite yo
 - Admin > Agency Settings now has Download data.json Backup and Restore Backup. Restore overwrites the current dataset. Export files contain customer information and password hashes; store them privately and never commit them to a public GitHub repository.
 - Laptop and Render do not automatically sync. Download a backup from the source, then log in as Admin on the destination and use Restore Backup. Take a backup of the destination first.
 
+## Render + Supabase deployment (v3.14 prepared build)
 
-## Supabase + Render setup (v3.14.1)
+This build can store the complete application dataset in a private Supabase Postgres `jsonb` row. Local development continues to use `data.json` unless both `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are configured.
 
-This version keeps the existing billing API and UI, while using Supabase `public.app_state` as the cloud data store. A local `data.json` cache is also maintained. On the first start with Supabase configured, existing local `data.json` is copied into the table if the table has no row. On later starts, the Supabase row is loaded into the local cache.
+### 1. Create the Supabase table
 
-### Supabase
-1. Open the Mumbai Supabase project and run `supabase-setup.sql` once in SQL Editor (skip if `public.app_state` already exists).
-2. Copy the Project URL. Create/use a backend secret key (service role / secret key). Never put this key in `public/`, HTML, browser JavaScript, GitHub, or share it in screenshots.
+1. Create a Supabase project at https://supabase.com/dashboard.
+2. Open **SQL Editor** and run the contents of `supabase-setup.sql`.
+3. In **Project Settings > API**, copy the Project URL and the `service_role` key. Keep the service-role key secret; never put it in `public/index.html`, GitHub, or a browser setting.
 
-### Render Environment Variables
-- `SUPABASE_URL` = your Supabase Project URL (for example `https://YOUR_PROJECT_REF.supabase.co`)
-- `SUPABASE_SERVICE_ROLE_KEY` = your Supabase secret/service-role key
-- `ADMIN_PASSWORD` = choose a new strong admin password
-- `RETAIL_PASSWORD` = choose a new retail billing password
+### 2. Prepare the GitHub repository
 
-Do not set `DATA_DIR` to an ephemeral location for production. Supabase is the durable store; local `data.json` is only a cache. The app waits for the queued Supabase write before returning a successful JSON API response, and logs cloud write failures. Verify the Supabase row and make a backup after deployment.
+Upload the contents of this project folder (not the outer ZIP folder) to a private GitHub repository. Include `server.js`, `package.json`, `package-lock.json` if generated, `public/`, `README.md`, and `supabase-setup.sql`. Do not upload `.env`, real keys, or a production `data.json` backup.
 
-### GitHub upload
-Upload the contents inside this folder to the repository root: `server.js`, `package.json`, `public/`, `README.md`, and `supabase-setup.sql`. Do not upload `node_modules`, `.env`, or private customer backups.
+### 3. Create the Render service
+
+Create **New > Web Service**, connect the repository, then set:
+
+- Runtime: Node
+- Build Command: `npm install`
+- Start Command: `npm start`
+- Instance: Free (for trial/testing only)
+
+In **Environment**, add these variables:
+
+- `SUPABASE_URL` = Supabase Project URL
+- `SUPABASE_SERVICE_ROLE_KEY` = Supabase `service_role` key
+- `ADMIN_PASSWORD` = a new strong admin password
+- `RETAIL_PASSWORD` = a new strong retail password
+
+Do not set `DATA_DIR` for Supabase mode. Deploy the service.
+
+### 4. Move existing laptop data
+
+The ZIP deliberately does not include `data.json`. On the old/local app, sign in as Admin and use **Agency Settings > Download data.json Backup**. Keep this file private. After the Render deployment is live, sign in as Admin on the hosted website and use **Agency Settings > Restore Backup** to import the backup. Confirm product, customer, invoice and settings counts before using the hosted system. Take another backup after import.
+
+### Important free-plan and data notes
+
+- Render Free web services sleep after 15 minutes without inbound traffic and local filesystem changes are lost on sleep/restart/redeploy. Supabase is the durable data store in this configuration.
+- Supabase Free currently has a 500 MB database limit and can pause a project after a week of low activity. Free plans do not provide automatic database backups; regularly download the app backup and keep an additional private copy.
+- This compatibility build stores the full dataset in one JSONB row to preserve the existing v3.14 API and UI. It is suitable for a small single-shop deployment, but simultaneous writes from multiple staff/devices can overwrite each other. Do not run multiple app instances against this single-row store for busy multi-user billing. A normalized relational schema and transactional stock/invoice operations are recommended before scaling.
+- The service-role key bypasses Row Level Security. It is used only by `server.js`; never expose it to the browser or commit it to GitHub.
+- Change the default admin/retail passwords through Render environment variables before sharing the website.
+- Free hosting is not a lifetime or production-availability guarantee. Check the providers' current plan limits before relying on it for business-critical billing.
+
+
+## v3.14.2 updates
+- Default website branding is Morya Agency; legacy SHREE AGENCY setting values display as Morya Agency and are migrated when Admin opens settings.
+- Customer product cards remain hidden until a customer session is authenticated.
+- Admin Product Stock includes a Barcode Number and separate Retail Rate field; both are stored with each product. Existing products use their selling rate as the initial retail-rate fallback until an admin enters a separate value.
+- Retail Billing accepts USB/Bluetooth keyboard-wedge barcode scanners (scan then Enter), adds the matched product, and uses its saved Retail Rate for the bill amount.
+- Existing Agency Settings gallery controls remain available for uploading the actual Morya logo and welcome/background photo. The default mark is the MA initials until a logo is uploaded.
