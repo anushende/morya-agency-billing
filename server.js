@@ -103,13 +103,42 @@ async function supabaseRequest(method, query="", body=null){
   if(response.status === 204 || method !== "GET") return null;
   return response.json();
 }
+// Cache the Supabase JSONB state in this Node process. On first page load the
+// browser requests products/customers/invoices/settings together; without
+// single-flight caching that can trigger several identical large JSONB reads.
+const DATA_CACHE_TTL_MS = 30_000;
+let dataCache = null;
+let dataCacheAt = 0;
+let dataReadInFlight = null;
+
+function cloneData(value){
+  return JSON.parse(JSON.stringify(value));
+}
+
 async function readData(){
   if(USE_SUPABASE){
-    const rows = await supabaseRequest("GET", "?id=eq.1&select=data");
-    if(rows && rows.length) return normalizeData(rows[0].data);
-    const initial = emptyData();
-    await supabaseRequest("POST", "?on_conflict=id", [{id:1,data:initial}]);
-    return initial;
+    const now = Date.now();
+    if(dataCache && (now - dataCacheAt) < DATA_CACHE_TTL_MS){
+      return cloneData(dataCache);
+    }
+    // Coalesce simultaneous initial/expired reads into one Supabase request.
+    if(!dataReadInFlight){
+      dataReadInFlight = (async () => {
+        const rows = await supabaseRequest("GET", "?id=eq.1&select=data");
+        if(rows && rows.length) return normalizeData(rows[0].data);
+        const initial = emptyData();
+        await supabaseRequest("POST", "?on_conflict=id", [{id:1,data:initial}]);
+        return initial;
+      })();
+    }
+    try {
+      const fresh = await dataReadInFlight;
+      dataCache = cloneData(fresh);
+      dataCacheAt = Date.now();
+      return cloneData(dataCache);
+    } finally {
+      dataReadInFlight = null;
+    }
   }
   try { return normalizeData(JSON.parse(fs.readFileSync(DATA_FILE, "utf8"))); }
   catch { return emptyData(); }
@@ -118,6 +147,9 @@ async function writeData(d){
   d = normalizeData(d);
   if(USE_SUPABASE){
     await supabaseRequest("POST", "?on_conflict=id", [{id:1,data:d}]);
+    // Only publish the new cache after Supabase confirms the write succeeded.
+    dataCache = cloneData(d);
+    dataCacheAt = Date.now();
     return;
   }
   const tempFile = DATA_FILE + ".tmp";
