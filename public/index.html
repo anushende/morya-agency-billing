@@ -265,7 +265,7 @@ input,select,textarea{min-width:0}
         <div><label>Manufacturing Date</label><input id="pMfg" type="date" lang="en-GB"></div><div><label>Expiry Date</label><input id="pExp" type="date" lang="en-GB"></div><div><label>Barcode Number</label><input id="pBarcode" inputmode="numeric" placeholder="Scan or enter barcode"></div><div><label>Retail Rate</label><input id="pRetailRate" type="number" min="0" step="0.01" placeholder="Retail billing rate"></div><div><label>MRP</label><input id="pMrp" type="number" step="0.01"></div><div><label>P</label><input id="pPurchaseRate" type="number" step="0.01"></div><div><label>Selling Rate</label><input id="pRate" type="number" step="0.01"></div>
         <div><label>Category</label><input id="pCategory" placeholder="e.g. Personal Care"></div><div><label>Company Name</label><input id="pCompany" placeholder="e.g. Garnier"></div><div><label>GST / Tax %</label><input id="pTax" type="number" step="0.01"></div><div><label>Stock</label><input id="pStock" type="number" step="0.001"></div><input id="pUnit" type="hidden" value="piece"><div><label>Product Image URL</label><input id="pImage" placeholder="Paste image URL"></div><div><label>Or choose photo from gallery</label><input id="pImageFile" type="file" accept="image/*" onchange="loadProductPhoto(this)"></div>
       </div>
-      <div class="actions"><button class="btn green" onclick="saveProduct()">Save Product</button><button class="btn secondary" onclick="clearProductForm()">New Product</button></div>
+      <div class="actions"><button class="btn green" onclick="saveProduct()">Save Product</button><button class="btn secondary" onclick="clearProductForm()">New Product</button></div><p id="productSaveStatus" class="muted" aria-live="polite"></p>
       <hr>
       <div class="searchbar"><input id="adminStockSearch" placeholder="Search product stock by name / HSN / batch / barcode" oninput="renderAdminProducts()"></div>
       <div class="tablewrap" id="adminStockTableWrap"><table><thead><tr><th>Product</th><th>HSN</th><th>Batch</th><th>Barcode</th><th class="mfg-col">MFG</th><th class="exp-col">EXP</th><th>MRP</th><th>Selling Rate</th><th>Retail Rate</th><th>Category</th><th>Company</th><th>Tax</th><th>Stock</th><th>Action</th></tr></thead><tbody id="adminProductBody"></tbody></table></div>
@@ -618,11 +618,29 @@ async function shareBillDocument(inv){
 async function shareInvoice(id){const inv=invoices.find(x=>x.id===id);return shareBillDocument(inv)}
 async function shareCustomerInvoice(id){const inv=customerInvoices.find(x=>x.id===id);return shareBillDocument(inv)}
 async function saveProduct(){
+  const saveBtn=document.querySelector('#adminProducts button[onclick="saveProduct()"]');
+  const oldLabel=saveBtn?.textContent||"Save Product";
+  if(saveBtn){saveBtn.disabled=true;saveBtn.textContent="Saving...";}
   try{
     const body={name:$("pName").value,hsn:$("pHSN").value,batchNo:$("pBatch").value,barcode:$("pBarcode").value,retailRate:$("pRetailRate").value,manufacturingDate:$("pMfg").value,expiryDate:$("pExp").value,mrp:$("pMrp").value,purchaseRate:$("pPurchaseRate").value,rate:$("pRate").value,category:$("pCategory").value,company:$("pCompany").value,tax:$("pTax").value,stock:$("pStock").value,unit:$("pUnit").value,image:$("pImage").value};
-    if(editingProductId) await api("/api/products/"+editingProductId,{method:"PUT",body:JSON.stringify(body)}); else await api("/api/products",{method:"POST",body:JSON.stringify(body)});
-    clearProductForm();await load();await loadAdminData();alert("Product saved.");
+    const saved=editingProductId
+      ? await api("/api/products/"+editingProductId,{method:"PUT",body:JSON.stringify(body)})
+      : await api("/api/products",{method:"POST",body:JSON.stringify(body)});
+
+    // Update the page from the server's saved record; avoid reloading every
+    // product/customer/invoice/settings endpoint after each product save.
+    const idx=adminProducts.findIndex(p=>p.id===saved.id);
+    if(idx>=0) adminProducts[idx]=saved; else adminProducts.unshift(saved);
+    const customerSafe={...saved}; delete customerSafe.purchaseRate;
+    const pidx=products.findIndex(p=>p.id===saved.id);
+    if(pidx>=0) products[pidx]=customerSafe; else products.unshift(customerSafe);
+    clearProductForm();
+    renderAdminProducts();renderAdminProductSelect();renderProducts();
+    renderAdminBill();adminProductSearchChanged();renderRetailFilters();updateStats();
+    const status=$("productSaveStatus");if(status){status.textContent="Product saved successfully.";status.style.color="#15803d";}
+    else alert("Product saved.");
   }catch(e){alert(e.message)}
+  finally{if(saveBtn){saveBtn.disabled=false;saveBtn.textContent=oldLabel}}
 }
 async function deleteProduct(id){if(confirm("Delete this product?")){await api("/api/products/"+id,{method:"DELETE"});await load();await loadAdminData()}}
 function renderAdminProducts(){
